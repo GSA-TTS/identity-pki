@@ -265,7 +265,7 @@ GEM
     puma (7.2.4)
       nio4r (~> 2.0)
     racc (1.8.1)
-    rack (3.2.8)
+    rack (3.2.9)
     rack-session (2.1.2)
       base64 (>= 0.1.0)
       rack (>= 3.0.0)
@@ -448,7 +448,7 @@ DEPENDENCIES
   pry-byebug
   pry-rails
   puma (~> 7.2.1)
-  rack (~> 3.2, >= 3.2.6)
+  rack (~> 3.2)
   rails (~> 8.1.0)
   rails-controller-testing (>= 1.0.4)
   redacted_struct (~> 2.0)
