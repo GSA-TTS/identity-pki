@@ -49,6 +49,8 @@ namespace :certs do
 
     cert_store = CertificateStore.instance
     cert_store.load_certs!(dir: Rails.root.join('config/certs'))
+    # The test environment, used by the scheduled CI job, does not load the bundle at boot
+    cert_store.add_pem_file(ficam_bundle_file_path)
 
     expiring_certs = cert_store.select do |cert|
       cert.expired?(deadline)
