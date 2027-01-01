@@ -69,12 +69,12 @@ class OcspService
   def make_http_request(uri, request, limit = 10)
     return if limit.negative? || uri.blank? || request.blank?
 
-    handle_response(make_single_http_request(URI(uri), request), limit)
+    handle_response(make_single_http_request(URI(uri), request), request, limit)
   rescue SocketError
     nil # we simply have nothing if we can't connect
   end
 
-  def handle_response(response, limit)
+  def handle_response(response, request, limit)
     case response
     when Net::HTTPSuccess then
       process_http_response_body(response.body)

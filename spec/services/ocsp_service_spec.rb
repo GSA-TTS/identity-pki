@@ -164,6 +164,15 @@ RSpec.describe OcspService do
       it 'returns false for a cert with a known ca' do
         expect(ocsp_service.call.revoked?).to eq false
       end
+
+      it 'sends the DER-encoded OCSP request to the redirected location' do
+        ocsp_service.call
+
+        expect(
+          a_request(:post, 'http://ocsp2.example.com/').
+            with { |request| request.body == ocsp_service.request.to_der },
+        ).to have_been_made.once
+      end
     end
 
     context 'with invalid certs' do
