@@ -3,6 +3,9 @@ class OcspResponse
 
   attr_reader :response
 
+  # Allowed clock difference between us and the OCSP responder
+  OCSP_VALIDITY_LEEWAY = 5.minutes
+
   def initialize(ocsp_request, response)
     @ocsp_request = ocsp_request
     @response = response
@@ -26,8 +29,11 @@ class OcspResponse
 
   def calculate_revocation
     return CertificateAuthority.revoked?(subject) unless successful? && verified? && valid_nonce?
+    # Revocation is permanent, but a "good" answer only counts while it is current.
+    return true if any_revoked?
+    return CertificateAuthority.revoked?(subject) unless current?
 
-    any_revoked? || false
+    false
   end
 
   def verified?
@@ -58,6 +64,12 @@ class OcspResponse
     !request.check_nonce(response.basic).zero?
   end
 
+  # RFC 6960 section 3.2: the answer is about the certificate we asked about,
+  # and its thisUpdate/nextUpdate window includes the current time.
+  def current?
+    single_response&.check_validity(OCSP_VALIDITY_LEEWAY.to_i) || false
+  end
+
   def any_revoked?
     return unless response
     expected_serial = subject.serial
@@ -65,6 +77,12 @@ class OcspResponse
       status[0].serial == expected_serial &&
         status[1] == OpenSSL::OCSP::V_CERTSTATUS_REVOKED
     end
+  end
+
+  def single_response
+    return @single_response if defined?(@single_response)
+
+    @single_response = response&.basic&.find_response(request.certid.first)
   end
 
   def logging_filename

@@ -131,6 +131,93 @@ RSpec.describe OcspResponse do
       end
     end
 
+    describe 'OCSP answers checked against the CRL database' do
+      let(:leaf_info) { cert_collection.find { |info| info[:type] == :leaf } }
+      let(:issuer_info) { cert_for_id(leaf_info[:signing_cert_id], cert_collection) }
+      let(:response_cert_id) { leaf_info[:cert_id] }
+      let(:response_status) { OpenSSL::OCSP::V_CERTSTATUS_GOOD }
+      let(:this_update) { 1.hour.ago }
+      let(:next_update) { 1.day.from_now }
+      let(:revoked_in_crl) { true }
+
+      let(:response) do
+        basic_response = OpenSSL::OCSP::BasicResponse.new
+        basic_response.add_status(
+          response_cert_id, response_status, 0, 10.days.ago, this_update, next_update, nil
+        )
+        basic_response.sign(issuer_info[:certificate].x509_cert, issuer_info[:key], [])
+        OpenSSL::OCSP::Response.create(OpenSSL::OCSP::RESPONSE_STATUS_SUCCESSFUL, basic_response)
+      end
+
+      before do
+        next unless revoked_in_crl
+
+        CertificateAuthority.find_by!(key: certificate.signing_key_id).
+          certificate_revocations.create!(serial: certificate.serial.to_s)
+      end
+
+      describe 'and a current OCSP response that says good' do
+        it 'uses the OCSP response' do
+          expect(ocsp_response.revoked?).to eq false
+        end
+      end
+
+      describe 'and an OCSP response whose nextUpdate has passed' do
+        let(:this_update) { 10.days.ago }
+        let(:next_update) { 3.days.ago }
+
+        it 'uses the CRL database instead' do
+          expect(ocsp_response.revoked?).to eq true
+        end
+
+        describe 'that says revoked' do
+          let(:response_status) { OpenSSL::OCSP::V_CERTSTATUS_REVOKED }
+          let(:revoked_in_crl) { false }
+
+          it 'still treats the cert as revoked' do
+            expect(ocsp_response.revoked?).to eq true
+          end
+        end
+      end
+
+      describe 'and an OCSP response whose thisUpdate is in the future' do
+        let(:this_update) { 1.day.from_now }
+        let(:next_update) { 2.days.from_now }
+
+        it 'uses the CRL database instead' do
+          expect(ocsp_response.revoked?).to eq true
+        end
+      end
+
+      describe 'and an OCSP response about a different certificate' do
+        let(:response_cert_id) do
+          other_leaf = leaf_cert.dup
+          other_leaf.serial = leaf_cert.serial + 100
+          OpenSSL::OCSP::CertificateId.new(
+            other_leaf, issuer_info[:certificate].x509_cert, OpenSSL::Digest.new('SHA1')
+          )
+        end
+
+        it 'uses the CRL database instead' do
+          expect(ocsp_response.revoked?).to eq true
+        end
+      end
+
+      describe 'and an OCSP response that says revoked with a SHA-256 certificate ID' do
+        let(:response_status) { OpenSSL::OCSP::V_CERTSTATUS_REVOKED }
+        let(:revoked_in_crl) { false }
+        let(:response_cert_id) do
+          OpenSSL::OCSP::CertificateId.new(
+            leaf_cert, issuer_info[:certificate].x509_cert, OpenSSL::Digest.new('SHA256')
+          )
+        end
+
+        it 'still treats the cert as revoked' do
+          expect(ocsp_response.revoked?).to eq true
+        end
+      end
+    end
+
     describe 'with no server response' do
       let(:response) {}
 
