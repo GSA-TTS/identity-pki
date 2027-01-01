@@ -1,6 +1,8 @@
 require 'rails_helper'
 
 RSpec.describe IssuingCaService do
+  include ActiveSupport::Testing::TimeHelpers
+
   before do
     allow(described_class).to receive(:ca_issuer_host_allow_list).and_return(['example.com'])
   end
@@ -85,6 +87,35 @@ RSpec.describe IssuingCaService do
         )
         fetched_cert = described_class.fetch_signing_key_for_cert(certificate)
         expect(fetched_cert).to eq nil
+      end
+    end
+
+    context 'when the issuer cannot be reached' do
+      [SocketError, Errno::ECONNRESET, Errno::EHOSTUNREACH].each do |error|
+        it "returns nil and logs #{error}" do
+          stub_request(:get, 'http://example.com/').to_raise(error)
+
+          certificate = certificates_in_collection(certificate_set, :type, :leaf).first
+          expect(NewRelic::Agent).to receive(:notice_error).with(
+            error,
+            custom_params: { issuer_uri: 'http://example.com/', response_body: nil },
+          )
+          expect(described_class.fetch_signing_key_for_cert(certificate)).to eq nil
+        end
+      end
+
+      it 'asks again a minute later instead of remembering the failure for an hour' do
+        certificate = certificates_in_collection(certificate_set, :type, :leaf).first
+        signing_cert = certificates_in_collection(certificate_set, :type, :intermediate).first
+        stub_request(:get, 'http://example.com/').to_timeout.then.
+          to_return(body: build_pkc7_bundle(signing_cert.x509_cert).to_der)
+
+        expect(described_class.fetch_signing_key_for_cert(certificate)).to eq nil
+        expect(described_class.fetch_signing_key_for_cert(certificate)).to eq nil
+
+        travel_to(61.seconds.from_now) do
+          expect(described_class.fetch_signing_key_for_cert(certificate)).to eq signing_cert
+        end
       end
     end
 

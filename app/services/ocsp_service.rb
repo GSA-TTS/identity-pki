@@ -69,17 +69,25 @@ class OcspService
   def make_http_request(uri, request, limit = 10)
     return if limit.negative? || uri.blank? || request.blank?
 
-    handle_response(make_single_http_request(URI(uri), request), limit)
-  rescue SocketError
-    nil # we simply have nothing if we can't connect
+    uri = URI(uri)
+    handle_response(make_single_http_request(uri, request), uri, request, limit)
+  rescue SocketError, SystemCallError, IOError, Net::ProtocolError, Net::HTTPBadResponse,
+         OpenSSL::SSL::SSLError, URI::Error => e
+    # We simply have nothing if we can't connect or can't read what came back. The caller falls
+    # back to the revocation list that we have saved.
+    log_ocsp_error(:ocsp_connection_error, e)
+    nil
   end
 
-  def handle_response(response, limit)
+  # @param request [String] the DER-encoded request, sent again if we are redirected
+  def handle_response(response, uri, request, limit)
     case response
     when Net::HTTPSuccess then
       process_http_response_body(response.body)
     when Net::HTTPRedirection then
-      make_http_request(response['location'], request, limit - 1)
+      return if response['location'].blank?
+      # The location can be relative to the address that redirected us
+      make_http_request(URI.join(uri, response['location']), request, limit - 1)
     end
   end
 
@@ -97,9 +105,10 @@ class OcspService
 
   def make_single_http_request!(uri, request)
     http = Net::HTTP.new(uri.hostname, uri.port)
+    http.use_ssl = uri.scheme == 'https'
     http.open_timeout = IdentityConfig.store.http_open_timeout
     http.read_timeout = IdentityConfig.store.http_read_timeout
-    http.post(uri.path.presence || '/', request, 'content-type' => 'application/ocsp-request')
+    http.post(uri.request_uri, request, 'content-type' => 'application/ocsp-request')
   end
 
   def process_http_response_body(body)
@@ -112,6 +121,7 @@ class OcspService
   def log_ocsp_error(error_type, exception)
     info = {
       error_type: error_type,
+      error: exception.class.name,
       ocsp_url_for_subject: ocsp_url_for_subject,
       key_id: subject.key_id,
     }

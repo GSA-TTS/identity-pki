@@ -1,12 +1,22 @@
 require 'rails_helper'
 
 RSpec.describe TokenService do
+  include ActiveSupport::Testing::TimeHelpers
+
   let(:token_service) { described_class }
 
   let(:data) { { 'a' => 'b' } }
 
   it 'opens a boxed value' do
     expect(token_service.open(token_service.box(data))).to eq data
+  end
+
+  it 'says that an expired token is invalid' do
+    token = token_service.box(data)
+
+    travel_to((TokenService::TOKEN_LIFESPAN + 1.minute).from_now) do
+      expect(token_service.open(token)).to eq('error' => 'token.invalid')
+    end
   end
 
   it 'can open with data encrypted by old key' do
