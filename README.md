@@ -173,11 +173,11 @@ OCSP (Online Certificate Status Protocol) is the primary, real-time revocation c
 1. On initialization, it looks up the CertificateAuthority row matching the subject cert's signer (CertificateAuthority.find_by(key: subject.signing_key_id)).
 1. If the authority and its certificate are known, it builds an OpenSSL::OCSP::Request with a CertificateId (subject serial + issuer, SHA1 digest) and a fresh nonce (add_nonce) to prevent replay of a stale cached OCSP response.
 1. It resolves the OCSP responder URL in this preference order: the CertificateAuthority's cached ocsp_http_url (populated once and persisted) → else the subject cert's own OCSP AIA URL (fetched and cached back onto the CertificateAuthority row for next time).
-1. The HTTP POST to the OCSP responder (content-type: application/ocsp-request) has configurable open/read timeouts (http_open_timeout/http_read_timeout, default 5s each) and a manual retry on ECONNRESET/timeout (one retry, 1-second backoff).
+1. The HTTP POST to the OCSP responder (content-type: application/ocsp-request) has configurable open/read timeouts (http_open_timeout/http_read_timeout, default 5s each). It is not retried: on ECONNRESET or a timeout the error is logged and we fall back to the CRL data.
 1. Responses are cached in-process for 5 minutes (OCSP_RESPONSE_CACHE_EXPIRATION), keyed by issuer+subject+serial+URL, to avoid re-querying the same OCSP responder repeatedly for the same cert in a short window.
 1. If there's no issuer cert available or the request can't be built at all, it falls back directly to the local revocation table (CertificateAuthority.revoked?) rather than failing closed or open. Absence of an OCSP channel doesn't block the user, but does fall back to whatever's cached locally from CRL ingestion.
 1. Revocation is sticky: once a cert is recorded as revoked (via either OCSP or CRL), nothing in the codebase "un-revokes" it. The only way to clear that state is a direct operator action removing the row from the certificate_revocations table. This is an intentional fail-safe against a transient bad OCSP/CRL response un-revoking a genuinely compromised certificate.
-1. All network/parsing errors during OCSP are swallowed into a warn-level log line (log_ocsp_error) with structured context (error type, URL, key id) rather than raised. OCSP infrastructure being flaky shouldn't crash the request handling path.
+1. Connection resets, timeouts and unparseable responses are logged at warn level (log_ocsp_error) with structured context (error type, URL, key id), and DNS failures (SocketError) are ignored; all of these fall back to the CRL data. Other network errors, such as a refused connection, are not rescued and fail the request.
 
 
 ##### Loading CRL Metadata
