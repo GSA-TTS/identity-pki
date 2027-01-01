@@ -288,6 +288,11 @@ namespace :certs do
     )
     raw_certificates = stdout.strip
 
+    # Without this, a failed download would replace the bundle with an empty file
+    if !response.is_a?(Net::HTTPSuccess) || !status.success? || raw_certificates.blank?
+      raise "Could not read certificates from #{ficam_uri} (HTTP #{response.code}): #{stderr}"
+    end
+
     certificates = raw_certificates.split(CertificateStore::END_CERTIFICATE).map do |cert|
       cert += CertificateStore::END_CERTIFICATE
       cert = Certificate.new(OpenSSL::X509::Certificate.new(cert))
@@ -316,7 +321,7 @@ namespace :certs do
     raw_cert = File.read(args[:cert_path])
     certificate = Certificate.new(OpenSSL::X509::Certificate.new(raw_cert))
 
-    validation_result = certificate.validate_cert
+    validation_result = certificate.validate_cert(is_leaf: true)
 
     if validation_result == 'valid'
       puts 'Certificate is valid!'

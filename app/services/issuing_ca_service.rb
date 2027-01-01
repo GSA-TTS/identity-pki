@@ -4,6 +4,9 @@ class IssuingCaService
   class UnexpectedPKCS7Response < StandardError; end
 
   CA_RESPONSE_CACHE_EXPIRATION = 60.minutes
+  # When we got no certificates at all, try again soon. Otherwise one failed request would turn
+  # away everybody whose certificate needs this issuer for an hour.
+  CA_EMPTY_RESPONSE_CACHE_EXPIRATION = 1.minute
 
   def self.fetch_signing_key_for_cert(cert)
     ca_issuers = ca_issuers_for_cert(cert)
@@ -32,7 +35,11 @@ class IssuingCaService
       end
     end
 
-    @ca_certificates_response_cache.set(key, nil, expires_in: CA_RESPONSE_CACHE_EXPIRATION)
+    @ca_certificates_response_cache.set(
+      key,
+      nil,
+      expires_in: ca_x509_certificates.empty? ? CA_EMPTY_RESPONSE_CACHE_EXPIRATION : CA_RESPONSE_CACHE_EXPIRATION,
+    )
   end
 
   def self.ca_issuers_for_cert(cert)
@@ -63,7 +70,9 @@ class IssuingCaService
 
   def self.fetch_certificates(issuer_uri)
     http = Net::HTTP.new(issuer_uri.hostname, issuer_uri.port)
-    response = http.get(issuer_uri.path)
+    http.open_timeout = IdentityConfig.store.http_open_timeout
+    http.read_timeout = IdentityConfig.store.http_read_timeout
+    response = http.get(issuer_uri.request_uri)
     if response.kind_of?(Net::HTTPSuccess)
       OpenSSL::PKCS7.new(response.body).certificates || []
     else
@@ -76,7 +85,10 @@ class IssuingCaService
     end
   rescue OpenSSL::PKCS7::PKCS7Error,
          ArgumentError,
-         Errno::ECONNREFUSED,
+         SocketError,
+         SystemCallError,
+         IOError,
+         Net::HTTPBadResponse,
          Net::ReadTimeout,
          Net::OpenTimeout => error
 

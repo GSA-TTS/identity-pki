@@ -18,7 +18,11 @@ class TokenService
     end
 
     def open(crypt, hmac_header = '')
-      data = JSON.parse(message_encryptor.decrypt_and_verify(crypt))
+      message = message_encryptor.decrypt_and_verify(crypt)
+      # The encryptor returns nil, and doesn't raise, for a token that has expired
+      return { 'error' => 'token.invalid' } if message.nil?
+
+      data = JSON.parse(message)
       if authentic?(crypt, hmac_header)
         data.except('r1', 'r2')
       else

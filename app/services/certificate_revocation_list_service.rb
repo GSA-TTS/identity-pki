@@ -43,8 +43,8 @@ class CertificateRevocationListService
 
     def get_response(url)
       parsed_url = URI(url)
-      http = Net::HTTP.new(parsed_url.hostname)
-      http.get(parsed_url.path)
+      http = Net::HTTP.new(parsed_url.hostname, parsed_url.port)
+      http.get(parsed_url.request_uri)
     end
   end
 end

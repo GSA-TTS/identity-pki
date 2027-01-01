@@ -173,6 +173,36 @@ RSpec.describe OcspService do
         expect(ocsp_service.call.revoked?).to eq true
       end
     end
+
+    context 'when the request is sent again' do
+      let(:status) { :valid }
+
+      it 'sends the encoded request, which is all that Net::HTTP accepts' do
+        ocsp_service.call
+
+        expect(
+          a_request(:post, 'http://ocsp2.example.com/').with do |request|
+            request.body == ocsp_service.request.to_der
+          end,
+        ).to have_been_made.once
+      end
+    end
+
+    context 'with a relative location' do
+      let(:status) { :revoked }
+
+      before do
+        stub_request(:post, 'http://ocsp.example.com/').
+          to_return(status: 302, headers: { location: '/moved' })
+        stub_request(:post, 'http://ocsp.example.com/moved').to_return do |request|
+          { status: 200, body: create_ocsp_response(request.body, cert_collection, status) }
+        end
+      end
+
+      it 'follows it on the same host' do
+        expect(ocsp_service.call.revoked?).to eq true
+      end
+    end
   end
 
   context 'with no network connection accepted' do
@@ -202,6 +232,14 @@ RSpec.describe OcspService do
         to_return do |_request|
           raise SocketError
         end
+    end
+
+    [Errno::ECONNREFUSED, Errno::EHOSTUNREACH, EOFError].each do |error|
+      it "returns the cached status after #{error}" do
+        stub_request(:post, 'http://ocsp.example.com/').to_raise(error)
+
+        expect(ocsp_service.call.revoked?).to eq :cached_status
+      end
     end
 
     context 'with valid certs' do
