@@ -39,6 +39,7 @@ jobs:
     timeout-minutes: 20
     env:
       COVERAGE: 'true'
+      ENABLE_BOOTSNAP: 'false' # Bootsnap 1.18 can't load while coverage is on
       RAILS_ENV: test
     services:
       postgres:
